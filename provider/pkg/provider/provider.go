@@ -1309,8 +1309,11 @@ func (k *kubeProvider) Check(ctx context.Context, req *pulumirpc.CheckRequest) (
 	}
 
 	// If a default namespace is set on the provider for this resource, check if the resource has Namespaced
-	// or Global scope. For namespaced resources, set the namespace to the default value if unset.
-	if k.defaultNamespace != "" && len(newInputs.GetNamespace()) == 0 {
+	// or Global scope. For namespaced resources, set the namespace to the default value if unset. A namespace
+	// that is unknown during preview is set, so leave it unknown rather than report the default namespace.
+	namespace, _, _ := unstructured.NestedFieldNoCopy(newInputs.Object, "metadata", "namespace")
+	_, unknownNamespace := namespace.(resource.Computed)
+	if k.defaultNamespace != "" && len(newInputs.GetNamespace()) == 0 && !unknownNamespace {
 		namespacedKind, err := clients.IsNamespacedKind(gvk, k.clientSet)
 		if err != nil {
 			if clients.IsNoNamespaceInfoErr(err) {

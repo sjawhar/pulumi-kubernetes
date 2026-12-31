@@ -3,6 +3,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Fix previews when `metadata.namespace` is unknown. A preview could show the default namespace and send a dry-run create there.
+
 ## 4.35.0 (November 24, 2026)
 
 ### Fixed
