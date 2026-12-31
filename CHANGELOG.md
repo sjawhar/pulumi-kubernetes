@@ -3,6 +3,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- [#3984](https://github.com/pulumi/pulumi-kubernetes/issues/3984) Fix preview failures when a StatefulSet or PersistentVolumeClaim replacement keeps its `metadata.name` and `upsertExistingObjects` is set.
+
 ## 4.35.0 (November 24, 2026)
 
 ### Fixed
