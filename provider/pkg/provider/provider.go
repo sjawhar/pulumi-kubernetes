@@ -1311,9 +1311,7 @@ func (k *kubeProvider) Check(ctx context.Context, req *pulumirpc.CheckRequest) (
 	// If a default namespace is set on the provider for this resource, check if the resource has Namespaced
 	// or Global scope. For namespaced resources, set the namespace to the default value if unset. A namespace
 	// that is unknown during preview is set, so leave it unknown rather than report the default namespace.
-	namespace, _, _ := unstructured.NestedFieldNoCopy(newInputs.Object, "metadata", "namespace")
-	_, unknownNamespace := namespace.(resource.Computed)
-	if k.defaultNamespace != "" && len(newInputs.GetNamespace()) == 0 && !unknownNamespace {
+	if k.defaultNamespace != "" && len(newInputs.GetNamespace()) == 0 && !hasUnknownNamespace(newInputs) {
 		namespacedKind, err := clients.IsNamespacedKind(gvk, k.clientSet)
 		if err != nil {
 			if clients.IsNoNamespaceInfoErr(err) {
@@ -1514,9 +1512,13 @@ func (k *kubeProvider) Diff(ctx context.Context, req *pulumirpc.DiffRequest) (*p
 	}
 
 	if namespacedKind {
-		// Explicitly set the "default" namespace if unset so that the diff ignores it.
+		// Explicitly set the "default" namespace if unset so that the diff ignores it. A namespace that is
+		// unknown during preview is not unset: leave it unknown, so that the diff shows the change of namespace
+		// that replaces the object, rather than compare the default namespace.
 		oldLivePruned.SetNamespace(canonicalNamespace(oldLivePruned.GetNamespace()))
-		newInputs.SetNamespace(canonicalNamespace(newInputs.GetNamespace()))
+		if !hasUnknownNamespace(newInputs) {
+			newInputs.SetNamespace(canonicalNamespace(newInputs.GetNamespace()))
+		}
 	} else {
 		// Clear the namespace if it was set erroneously.
 		oldLivePruned.SetNamespace("")
@@ -3225,6 +3227,14 @@ func canonicalNamespace(ns string) string {
 		return "default"
 	}
 	return ns
+}
+
+// hasUnknownNamespace reports whether the object's namespace is a value that is unknown during preview.
+// GetNamespace reports such a namespace as "", the same as an unset namespace.
+func hasUnknownNamespace(obj *unstructured.Unstructured) bool {
+	namespace, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "metadata", "namespace")
+	_, unknown := namespace.(resource.Computed)
+	return unknown
 }
 
 // deleteResponse causes the resource to be deleted from the state.

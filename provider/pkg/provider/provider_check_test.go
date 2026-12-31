@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	structpb "google.golang.org/protobuf/types/known/structpb"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/common/resource"
 	"github.com/pulumi/pulumi/sdk/v3/go/common/resource/plugin"
@@ -158,4 +159,108 @@ func TestCreatePreview_UnknownNamespaceSkipsDryRun(t *testing.T) {
 	assert.Empty(t, created.GetId())
 	assert.True(t, proto.Equal(checked.GetInputs(), created.GetProperties()),
 		"create preview changed the checked inputs: %v", created.GetProperties())
+}
+
+// TestDiff_UnknownNamespace checks that Diff reports a namespace that is unknown during preview as a change that
+// replaces the object, and that it still compares an unset or empty namespace as the default namespace.
+func TestDiff_UnknownNamespace(t *testing.T) {
+	ptr := func(v resource.PropertyValue) *resource.PropertyValue { return &v }
+	configMap := func(namespace string) map[string]any {
+		return map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+			"metadata": map[string]any{"name": "cm", "namespace": namespace}, "data": map[string]any{"key": "value"}}
+	}
+
+	tests := []struct {
+		name    string
+		urn     string
+		old     map[string]any
+		news    resource.PropertyMap
+		replace bool
+	}{
+		{
+			name:    "unknown namespace replaces an object in the default namespace",
+			old:     configMap(defaultNamespace),
+			news:    checkTestConfigMap(ptr(checkTestUnknown), resource.NewStringProperty("value")),
+			replace: true,
+		},
+		{
+			name:    "unknown namespace replaces an object in another namespace",
+			old:     configMap("open"),
+			news:    checkTestConfigMap(ptr(checkTestUnknown), resource.NewStringProperty("value")),
+			replace: true,
+		},
+		{
+			name: "unset namespace is the default namespace",
+			old:  configMap(defaultNamespace),
+			news: checkTestConfigMap(nil, resource.NewStringProperty("value")),
+		},
+		{
+			name: "empty namespace is the default namespace",
+			old:  configMap(defaultNamespace),
+			news: checkTestConfigMap(ptr(resource.NewStringProperty("")), resource.NewStringProperty("value")),
+		},
+		{
+			name: "same known namespace",
+			old:  configMap(defaultNamespace),
+			news: checkTestConfigMap(ptr(resource.NewStringProperty(defaultNamespace)), resource.NewStringProperty("value")),
+		},
+		{
+			name:    "other known namespace replaces",
+			old:     configMap(defaultNamespace),
+			news:    checkTestConfigMap(ptr(resource.NewStringProperty("open")), resource.NewStringProperty("value")),
+			replace: true,
+		},
+		{
+			name: "unknown namespace of a kind without namespaces is cleared",
+			urn:  "urn:pulumi:test::test::kubernetes:core/v1:Namespace::ns",
+			old:  map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "ns"}},
+			news: resource.PropertyMap{
+				"apiVersion": resource.NewStringProperty("v1"),
+				"kind":       resource.NewStringProperty("Namespace"),
+				"metadata": resource.NewObjectProperty(resource.PropertyMap{
+					"name": resource.NewStringProperty("ns"), "namespace": checkTestUnknown,
+				}),
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			urn := tt.urn
+			if urn == "" {
+				urn = checkTestURN
+			}
+			k, _ := checkTestProvider(t)
+			k.serverSideApplyMode = true
+			k.defaultNamespace = defaultNamespace
+			old := &unstructured.Unstructured{Object: tt.old}
+			olds := checkpointObject(old, old.DeepCopy(), nil, "v1", "pulumi-kubernetes")
+
+			checked, err := k.Check(context.Background(), &pulumirpc.CheckRequest{
+				Urn: urn, Olds: checkTestMarshal(t, olds), News: checkTestMarshal(t, tt.news),
+			})
+			require.NoError(t, err)
+			require.Empty(t, checked.GetFailures())
+
+			resp, err := k.Diff(context.Background(), &pulumirpc.DiffRequest{
+				Urn:       urn,
+				Id:        old.GetName(),
+				Olds:      checkTestMarshal(t, olds),
+				OldInputs: checkTestMarshal(t, olds["__inputs"].ObjectValue()),
+				News:      checked.GetInputs(),
+			})
+			require.NoError(t, err)
+
+			if tt.replace {
+				assert.Equal(t, pulumirpc.DiffResponse_DIFF_SOME, resp.GetChanges())
+				assert.Equal(t, []string{"metadata.namespace"}, resp.GetReplaces())
+				require.Contains(t, resp.GetDetailedDiff(), "metadata.namespace")
+				assert.Equal(t, pulumirpc.PropertyDiff_UPDATE_REPLACE, resp.GetDetailedDiff()["metadata.namespace"].GetKind())
+			} else {
+				assert.Equal(t, pulumirpc.DiffResponse_DIFF_NONE, resp.GetChanges(), "diff: %v", resp.GetDetailedDiff())
+				assert.Empty(t, resp.GetReplaces())
+			}
+			assert.False(t, resp.GetDeleteBeforeReplace())
+		})
+	}
 }

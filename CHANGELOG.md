@@ -5,7 +5,7 @@
 
 ### Fixed
 
-- Fix previews when `metadata.namespace` is unknown. A preview could show the default namespace and send a dry-run create there.
+- Fix previews when `metadata.namespace` is unknown. A preview could show the default namespace and send a dry-run create there, or show no change for an object that `pulumi up` replaces.
 
 ## 4.35.0 (November 24, 2026)
 
