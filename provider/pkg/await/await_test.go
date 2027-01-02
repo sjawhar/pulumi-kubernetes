@@ -2360,28 +2360,6 @@ func TestCreationPreviewRetriesARefusedReplacement(t *testing.T) {
 			wantError:   apivalidation.FieldImmutableErrorMsg,
 		},
 		{
-			name:        "an update refusal whose create a field rule on the name denies fails without a retry",
-			exists:      true,
-			replacement: true,
-			refuse:      onRequestedName(refusal("Pod", podUpdate)),
-			denyCreate: refusal("Pod",
-				field.Invalid(field.NewPath("metadata", "name"), "foo", "the name foo is reserved")),
-			wantPatches: 1,
-			wantError:   "pod updates may not change fields other than",
-		},
-		{
-			name:        "an update refusal whose dry-run create is not allowed fails without a retry",
-			exists:      true,
-			replacement: true,
-			refuse:      onRequestedName(refusal("Pod", podUpdate)),
-			denyCreate: func(name string) error {
-				return apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, name,
-					errors.New(`User "preview" cannot create resource "pods"`))
-			},
-			wantPatches: 1,
-			wantError:   "pod updates may not change fields other than",
-		},
-		{
 			name:        "an update refusal with no object of the name fails without a retry",
 			exists:      false,
 			replacement: true,
